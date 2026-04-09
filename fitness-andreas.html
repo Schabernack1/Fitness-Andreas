@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<title>Fitness Andreas</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#222">
+
+<style>
+body { margin:0; font-family:system-ui,sans-serif; background:#f5f5f5; }
+header { background:#222; color:#fff; padding:14px; text-align:center; }
+nav { display:flex; background:#ddd; }
+nav button { flex:1; padding:12px; border:none; background:#ddd; }
+nav button.active { background:#fff; font-weight:bold; }
+section { padding:14px; }
+.card { background:#fff; padding:12px; margin-bottom:10px; border-radius:6px; }
+button { width:100%; padding:8px; margin-top:6px; }
+input, select { width:100%; padding:8px; margin-top:6px; }
+em { color:#777; }
+canvas { width:100%; height:300px; }
+</style>
+</head>
+
+<body>
+
+<header><h2>Fitness Andreas</h2></header>
+
+<nav>
+  <button class="active" onclick="showTab('training',this)">Training</button>
+  <button onclick="showTab('history',this)">Verlauf</button>
+  <button onclick="showTab('chart',this)">Grafik</button>
+  <button onclick="showTab('exercises',this)">Übungen</button>
+</nav>
+
+<section id="training"></section>
+<section id="history" style="display:none"></section>
+<section id="chart" style="display:none"></section>
+<section id="exercises" style="display:none"></section>
+
+<script>
+/* ================= Daten ================= */
+const START_EXERCISES = [
+ "Farmers Carry","Toe to Bar / Knee Raise","Deadlift","Bench Press",
+ "Squats","Wall Balls","Butterflies","Barbell Clean and Press","Barbell Rows"
+];
+
+let data = JSON.parse(localStorage.getItem("fitnessAndreas")) || {
+  exercises: START_EXERCISES.map(n => ({ name:n, active:true })),
+  trainings: {}
+};
+
+if (!Array.isArray(data.exercises) || data.exercises.length === 0)
+  data.exercises = START_EXERCISES.map(n => ({ name:n, active:true }));
+if (!data.trainings || typeof data.trainings !== "object")
+  data.trainings = {};
+
+function saveData() {
+  localStorage.setItem("fitnessAndreas", JSON.stringify(data));
+}
+
+/* ================= Navigation ================= */
+function showTab(tab, btn) {
+  document.querySelectorAll("section").forEach(s => s.style.display="none");
+  document.getElementById(tab).style.display="block";
+  document.querySelectorAll("nav button").forEach(b=>b.classList.remove("active"));
+  btn.classList.add("active");
+  render(tab);
+}
+
+/* ================= Training ================= */
+function renderTraining(){
+  const div=document.getElementById("training");
+  const today=new Date().toISOString().split("T")[0];
+
+  let html=`<div class="card">
+    <label>Datum</label><input type="date" id="trainDate" value="${today}">
+  </div>`;
+
+  data.exercises.filter(e=>e.active).forEach(e=>{
+    const id=safeId(e.name);
+    html+=`
+    <div class="card">
+      <strong>${e.name}</strong>
+      <button id="btn-${id}" data-done="true" onclick="toggleDone('${id}')">✅ Gemacht</button>
+      <input id="w-${id}" type="number" step="0.5" placeholder="Gewicht (kg)">
+    </div>`;
+  });
+
+  html+=`<button onclick="saveTraining()">Training speichern</button>`;
+  div.innerHTML=html;
+}
+
+function toggleDone(id){
+  const b=document.getElementById("btn-"+id);
+  const i=document.getElementById("w-"+id);
+  const done=b.dataset.done==="true";
+  b.dataset.done=(!done).toString();
+  b.textContent=done?"❌ Nicht gemacht":"✅ Gemacht";
+  if(done){ i.value=""; i.disabled=true; }
+  else{ i.disabled=false; }
+}
+
+function saveTraining(){
+  const d=document.getElementById("trainDate").value;
+  data.trainings[d]={};
+
+  data.exercises.filter(e=>e.active).forEach(e=>{
+    const id=safeId(e.name);
+    const b=document.getElementById("btn-"+id);
+    const i=document.getElementById("w-"+id);
+    data.trainings[d][e.name]=
+      b.dataset.done==="true"
+      ? {done:true, weight:i.value?Number(i.value):null}
+      : {done:false};
+  });
+
+  saveData();
+}
+
+/* ================= Verlauf + Export ================= */
+function renderHistory(){
+  const div=document.getElementById("history");
+  let html=`<button onclick="exportExcel()">Export / Backup (Excel)</button>`;
+  const dates=Object.keys(data.trainings).sort().reverse();
+
+  if(!dates.length){ div.innerHTML=html+"<em>Keine Daten</em>"; return; }
+
+  dates.forEach(d=>{
+    html+=`<div class="card"><strong>${d}</strong><br>`;
+    Object.entries(data.trainings[d]).forEach(([n,v])=>{
+      html+=v.done?`${n}: ${v.weight??"-"} kg<br>`:`${n}: <em>nicht gemacht</em><br>`;
+    });
+    html+=`</div>`;
+  });
+  div.innerHTML=html;
+}
+
+function exportExcel(){
+  let xml=`<?xml version="1.0"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+<Worksheet ss:Name="Training"><Table>
+<Row>
+<Cell><Data ss:Type="String">Datum</Data></Cell>
+<Cell><Data ss:Type="String">Übung</Data></Cell>
+<Cell><Data ss:Type="String">Gemacht</Data></Cell>
+<Cell><Data ss:Type="String">Gewicht</Data></Cell>
+</Row>`;
+
+  Object.keys(data.trainings).sort().forEach(d=>{
+    Object.entries(data.trainings[d]).forEach(([e,v])=>{
+      xml+=`<Row>
+<Cell><Data ss:Type="String">${d}</Data></Cell>
+<Cell><Data ss:Type="String">${e}</Data></Cell>
+<Cell><Data ss:Type="String">${v.done?"ja":"nein"}</Data></Cell>
+<Cell><Data ss:Type="String">${v.done?v.weight??"":""}</Data></Cell>
+</Row>`;
+    });
+  });
+
+  xml+=`</Table></Worksheet></Workbook>`;
+  const blob=new Blob([xml],{type:"application/vnd.ms-excel"});
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download="fitness-andreas-backup.xls";
+  a.click();
+}
+
+/* ================= Grafik ================= */
+function renderChart(){
+  const div=document.getElementById("chart");
+
+  div.innerHTML=`
+  <div class="card">
+    <label>Übung</label>
+    <select id="chartExercise" onchange="drawChart()">
+      ${data.exercises.map(e=>`<option>${e.name}</option>`).join("")}
+    </select>
+  </div>
+  <canvas id="chartCanvas" width="400" height="300"></canvas>`;
+  drawChart();
+}
+
+function drawChart(){
+  const ex=document.getElementById("chartExercise").value;
+  const canvas=document.getElementById("chartCanvas");
+  const ctx=canvas.getContext("2d");
+  ctx.clearRect(0,0,400,300);
+
+  const pts=[];
+  Object.keys(data.trainings).sort().forEach(d=>{
+    const e=data.trainings[d][ex];
+    if(e?.done && e.weight!=null) pts.push({d,w:e.weight});
+  });
+  if(pts.length<2) return;
+
+  const min=Math.min(...pts.map(p=>p.w));
+  const max=Math.max(...pts.map(p=>p.w));
+  ctx.beginPath(); ctx.strokeStyle="#000";
+
+  pts.forEach((p,i)=>{
+    const x=i*(400/(pts.length-1));
+    const y=280-((p.w-min)/(max-min||1))*250;
+    if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+  });
+  ctx.stroke();
+}
+
+/* ================= Übungen ================= */
+function renderExercises(){
+  const div=document.getElementById("exercises");
+  let html="<h3>Aktiv</h3>";
+  data.exercises.forEach((e,i)=>{
+    if(e.active) html+=`<div class="card">${e.name}
+      <button onclick="toggleExercise(${i})">In Speicher</button></div>`;
+  });
+  html+="<h3>Speicher</h3>";
+  data.exercises.forEach((e,i)=>{
+    if(!e.active) html+=`<div class="card">${e.name}
+      <button onclick="toggleExercise(${i})">Aktivieren</button></div>`;
+  });
+  html+=`<div class="card">
+    <input id="newExercise" placeholder="Neue Übung">
+    <button onclick="addExercise()">Hinzufügen</button></div>`;
+  div.innerHTML=html;
+}
+
+function toggleExercise(i){
+  data.exercises[i].active=!data.exercises[i].active;
+  saveData(); render("exercises");
+}
+
+function addExercise(){
+  const i=document.getElementById("newExercise");
+  if(!i.value.trim()) return;
+  data.exercises.push({name:i.value.trim(),active:true});
+  i.value=""; saveData(); render("exercises");
+}
+
+/* ================= Helpers ================= */
+function safeId(s){return "x"+btoa(unescape(encodeURIComponent(s))).replace(/=|\+|\//g,"");}
+
+/* ================= Start ================= */
+function render(tab){
+  if(!tab||tab==="training") renderTraining();
+  if(!tab||tab==="history") renderHistory();
+  if(!tab||tab==="chart") renderChart();
+  if(!tab||tab==="exercises") renderExercises();
+}
+render("training");
+</script>
+
+</body>
+</html>
+``
